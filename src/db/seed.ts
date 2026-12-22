@@ -1,0 +1,505 @@
+import { count } from 'drizzle-orm';
+import { db } from './index.ts';
+import { appSettings, episodes, liveChannels, plans, titles } from './schema.ts';
+
+// Verified public-domain/open-license sample HLS/MP4 streams strictly for testing playback infrastructure.
+// Super Admin can replace every stream URL with licensed Cloudflare R2 / S3 signed HLS manifests.
+const SAMPLE_TRAILER_MP4 =
+  'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4';
+
+const INITIAL_SETTINGS: Array<{ key: string; value: string }> = [
+  { key: 'intro_animation_enabled', value: 'true' },
+  { key: 'intro_video_url', value: '/assets/aistudio/IONE_logo_animation_concept_91ae0b29_76158b95.mp4' },
+  { key: 'default_theme', value: 'light' },
+  { key: 'accent_color', value: '#4f46e5' },
+  { key: 'logo_url', value: '' },
+  { key: 'hero_banner_url', value: '' },
+  { key: 'site_tagline', value: 'Entertainment Without Limits.' },
+  { key: 'support_email', value: 'ionesupport.team@gmail.com' },
+  { key: 'upi_id', value: '8000540156@ptsbi' },
+  { key: 'upi_payee_name', value: 'IONE MAX' },
+  { key: 'maintenance_mode', value: 'false' },
+  { key: 'storage_provider', value: 'Cloudflare R2 (S3-Compatible)' },
+  { key: 'legal_updated_at', value: 'December 2026' },
+  { key: 'tmdb_attribution', value: 'Metadata sync ready — configure TMDB_API_KEY in server environment.' },
+];
+
+// Final approved IONE MAX initial monthly prices (editable anytime by Super Admin).
+const INITIAL_PLANS = [
+  {
+    slug: 'starter',
+    name: 'Starter',
+    tagline: 'Essential solo streaming on a single screen',
+    monthlyPrice: 49,
+    quarterlyPrice: 147,
+    halfYearlyPrice: 294,
+    yearlyPrice: 588,
+    discountPercent: 0,
+    devices: 1,
+    profiles: 1,
+    maxSimultaneousStreams: 1,
+    videoQuality: '480p',
+    downloadLimit: 2,
+    storageQuotaGb: 5,
+    premiumAccess: 'limited',
+    offlineViewing: true,
+    autoRenewalDefault: false,
+    isActive: true,
+    sortOrder: 1,
+  },
+  {
+    slug: 'basic',
+    name: 'Basic',
+    tagline: 'HD access across two personal devices',
+    monthlyPrice: 99,
+    quarterlyPrice: 297,
+    halfYearlyPrice: 594,
+    yearlyPrice: 1188,
+    discountPercent: 0,
+    devices: 2,
+    profiles: 2,
+    maxSimultaneousStreams: 2,
+    videoQuality: '720p',
+    downloadLimit: 5,
+    storageQuotaGb: 15,
+    premiumAccess: 'full',
+    offlineViewing: true,
+    autoRenewalDefault: false,
+    isActive: true,
+    sortOrder: 2,
+  },
+  {
+    slug: 'pro',
+    name: 'Pro',
+    tagline: 'Full HD cinema for families and shared homes',
+    monthlyPrice: 149,
+    quarterlyPrice: 447,
+    halfYearlyPrice: 894,
+    yearlyPrice: 1788,
+    discountPercent: 0,
+    devices: 4,
+    profiles: 4,
+    maxSimultaneousStreams: 4,
+    videoQuality: '1080p',
+    downloadLimit: 15,
+    storageQuotaGb: 50,
+    premiumAccess: 'full',
+    offlineViewing: true,
+    autoRenewalDefault: false,
+    isActive: true,
+    sortOrder: 3,
+  },
+  {
+    slug: 'max',
+    name: 'Max',
+    tagline: 'Ultra HD 4K flagship experience with maximum limits',
+    monthlyPrice: 249,
+    quarterlyPrice: 747,
+    halfYearlyPrice: 1494,
+    yearlyPrice: 2988,
+    discountPercent: 0,
+    devices: 6,
+    profiles: 6,
+    maxSimultaneousStreams: 6,
+    videoQuality: '4K',
+    downloadLimit: 30,
+    storageQuotaGb: 150,
+    premiumAccess: 'full',
+    offlineViewing: true,
+    autoRenewalDefault: false,
+    isActive: true,
+    sortOrder: 4,
+  },
+];
+
+const INITIAL_TITLES = [
+  {
+    slug: 'orbital-meridian',
+    title: 'Orbital Meridian',
+    type: 'movie',
+    description:
+      'When an atmospheric ring station above the North Atlantic goes silent, a salvage engineer must descend through electrical storms to decode a signal that rewrites human navigation.',
+    posterUrl: '/src/assets/images/poster_eclipse_protocol_1797952124060.jpg',
+    backdropUrl: '/src/assets/images/hero_featured_backdrop_1797952124745.jpg',
+    trailerUrl: SAMPLE_TRAILER_MP4,
+    streamUrl: SAMPLE_TRAILER_MP4,
+    genre: 'Sci-Fi Thriller',
+    releaseYear: 2026,
+    language: 'English · Hindi',
+    duration: '2h 18m',
+    quality: '4K UHD',
+    accessTier: 'free',
+    sectionTags: JSON.stringify(['trending', 'latest', 'top_rated', 'recommended']),
+    castCrew: 'Directed by Aarav Menon · Starring Elena Rostova, Kabir Sen, Marcus Hale',
+    rating: '8.9',
+    hasDistributionRights: true,
+    licenseNotes: 'Original flagship release — demo media placeholder ready for licensed R2 HLS replacement.',
+    isFeatured: true,
+    isVisible: true,
+    paletteKey: 'indigo',
+    viewCount: 0,
+    downloadCount: 0,
+  },
+  {
+    slug: 'eclipse-protocol',
+    title: 'Eclipse Protocol',
+    type: 'movie',
+    description:
+      'High in an obsidian mountain observatory, a solar physicist intercepts a repeating transmission timed to a total eclipse that threatens to erase every orbital clock.',
+    posterUrl: '/src/assets/images/poster_eclipse_protocol_1797952124060.jpg',
+    backdropUrl: '/src/assets/images/hero_featured_backdrop_1797952124745.jpg',
+    trailerUrl: SAMPLE_TRAILER_MP4,
+    streamUrl: SAMPLE_TRAILER_MP4,
+    genre: 'Sci-Fi',
+    releaseYear: 2026,
+    language: 'English',
+    duration: '2h 06m',
+    quality: '4K UHD',
+    accessTier: 'premium',
+    sectionTags: JSON.stringify(['trending', 'top_rated', 'recommended']),
+    castCrew: 'Directed by Nadia Verma · Starring Daniel Cho, Priya Nair',
+    rating: '8.6',
+    hasDistributionRights: true,
+    licenseNotes: 'Licensed catalog entry — replace streamUrl with signed HLS manifest in Admin.',
+    isFeatured: false,
+    isVisible: true,
+    paletteKey: 'violet',
+    viewCount: 0,
+    downloadCount: 0,
+  },
+  {
+    slug: 'midnight-monsoon',
+    title: 'Midnight Monsoon',
+    type: 'series',
+    description:
+      'Over seven rain-soaked nights in a coastal metropolis, a former forensic archivist tracks a vanished courier whose encrypted ledger connects port authorities to city hall.',
+    posterUrl: '/src/assets/images/poster_midnight_monsoon_1797952124645.jpg',
+    backdropUrl: '/src/assets/images/poster_midnight_monsoon_1797952124645.jpg',
+    trailerUrl: SAMPLE_TRAILER_MP4,
+    streamUrl: SAMPLE_TRAILER_MP4,
+    genre: 'Neo-Noir Crime',
+    releaseYear: 2026,
+    language: 'Hindi · English',
+    duration: '8 Episodes',
+    quality: '4K UHD',
+    accessTier: 'premium',
+    sectionTags: JSON.stringify(['trending', 'popular_series', 'recently_added', 'top_rated']),
+    castCrew: 'Created by Rohan Kulkarni · Starring Meera Iyer, Arjun Rao, Owen Park',
+    rating: '8.8',
+    hasDistributionRights: true,
+    licenseNotes: 'Original series — season 1 rights active.',
+    isFeatured: false,
+    isVisible: true,
+    paletteKey: 'blue',
+    viewCount: 0,
+    downloadCount: 0,
+  },
+  {
+    slug: 'obsidian-crown',
+    title: 'Obsidian Crown',
+    type: 'series',
+    description:
+      'Inside a secretive maritime dynasty preparing to transfer control of its global fleet, two estranged siblings uncover a decades-old compact buried in the estate archives.',
+    posterUrl: '/src/assets/images/poster_obsidian_crown_1797952124654.jpg',
+    backdropUrl: '/src/assets/images/poster_obsidian_crown_1797952124654.jpg',
+    trailerUrl: SAMPLE_TRAILER_MP4,
+    streamUrl: SAMPLE_TRAILER_MP4,
+    genre: 'Drama',
+    releaseYear: 2026,
+    language: 'English',
+    duration: '6 Episodes',
+    quality: '1080p HD',
+    accessTier: 'free',
+    sectionTags: JSON.stringify(['popular_series', 'latest', 'recommended']),
+    castCrew: 'Created by Hannah Brooks · Starring Devika Kapoor, Tomas Lind',
+    rating: '8.3',
+    hasDistributionRights: true,
+    licenseNotes: 'Free promotional premiere window.',
+    isFeatured: false,
+    isVisible: true,
+    paletteKey: 'slate',
+    viewCount: 0,
+    downloadCount: 0,
+  },
+  {
+    slug: 'deep-current',
+    title: 'Deep Current',
+    type: 'movie',
+    description:
+      'An oceanographer aboard an experimental deep-sea vessel races an approaching cyclone after discovering an uncharted acoustic trench beneath volcanic cliffs.',
+    posterUrl: '/src/assets/images/poster_deep_current_1797952125830.jpg',
+    backdropUrl: '/src/assets/images/poster_deep_current_1797952125830.jpg',
+    trailerUrl: SAMPLE_TRAILER_MP4,
+    streamUrl: SAMPLE_TRAILER_MP4,
+    genre: 'Action Thriller',
+    releaseYear: 2025,
+    language: 'English · Tamil',
+    duration: '1h 58m',
+    quality: '4K UHD',
+    accessTier: 'premium',
+    sectionTags: JSON.stringify(['latest', 'top_rated', 'recently_added']),
+    castCrew: 'Directed by Vikram Desai · Starring Claire Moreau, Kenji Sato',
+    rating: '8.2',
+    hasDistributionRights: true,
+    licenseNotes: 'Licensed streaming title.',
+    isFeatured: false,
+    isVisible: true,
+    paletteKey: 'cyan',
+    viewCount: 0,
+    downloadCount: 0,
+  },
+  {
+    slug: 'silent-frequency',
+    title: 'Silent Frequency',
+    type: 'series',
+    description:
+      'A sound designer hired to restore recordings from an abandoned coastal bunker hears patterns that mirror events happening in the town above.',
+    posterUrl: '/src/assets/images/poster_silent_frequency_1797952125874.jpg',
+    backdropUrl: '/src/assets/images/poster_silent_frequency_1797952125874.jpg',
+    trailerUrl: SAMPLE_TRAILER_MP4,
+    streamUrl: SAMPLE_TRAILER_MP4,
+    genre: 'Mystery',
+    releaseYear: 2026,
+    language: 'English · Hindi',
+    duration: '6 Episodes',
+    quality: '1080p HD',
+    accessTier: 'free',
+    sectionTags: JSON.stringify(['popular_series', 'recently_added', 'recommended']),
+    castCrew: 'Created by Sara Lindqvist · Starring Ananya Bose, Liam O’Connor',
+    rating: '8.5',
+    hasDistributionRights: true,
+    licenseNotes: 'Open premiere window.',
+    isFeatured: false,
+    isVisible: true,
+    paletteKey: 'indigo',
+    viewCount: 0,
+    downloadCount: 0,
+  },
+  {
+    slug: 'glass-horizon',
+    title: 'Glass Horizon',
+    type: 'movie',
+    description:
+      'Two architects tasked with dismantling a derelict desert research dome uncover living journals documenting a forgotten climate experiment.',
+    posterUrl: '',
+    backdropUrl: '',
+    trailerUrl: SAMPLE_TRAILER_MP4,
+    streamUrl: SAMPLE_TRAILER_MP4,
+    genre: 'Drama',
+    releaseYear: 2025,
+    language: 'Hindi',
+    duration: '1h 52m',
+    quality: '1080p HD',
+    accessTier: 'free',
+    sectionTags: JSON.stringify(['latest', 'recommended', 'recently_added']),
+    castCrew: 'Directed by Tanvi Joshi · Starring Siddharth Mehta, Riya Sen',
+    rating: '7.9',
+    hasDistributionRights: true,
+    licenseNotes: 'Licensed catalog entry.',
+    isFeatured: false,
+    isVisible: true,
+    paletteKey: 'violet',
+    viewCount: 0,
+    downloadCount: 0,
+  },
+  {
+    slug: 'northbound-signal',
+    title: 'Northbound Signal',
+    type: 'movie',
+    description:
+      'A nocturnal railway dispatch officer follows an unscheduled freight manifest across mountain passes before dawn breaks. Metadata preview pending license clearance.',
+    posterUrl: '',
+    backdropUrl: '',
+    trailerUrl: '',
+    streamUrl: '',
+    genre: 'Suspense',
+    releaseYear: 2027,
+    language: 'English · Hindi',
+    duration: '2h 04m',
+    quality: '4K UHD',
+    accessTier: 'premium',
+    sectionTags: JSON.stringify(['upcoming', 'trending']),
+    castCrew: 'Directed by Karan Malhotra · Cast TBA',
+    rating: 'Upcoming',
+    hasDistributionRights: false,
+    licenseNotes: 'Discovery metadata only — streaming rights pending. Watch and Download disabled.',
+    isFeatured: false,
+    isVisible: true,
+    paletteKey: 'blue',
+    viewCount: 0,
+    downloadCount: 0,
+  },
+  {
+    slug: 'blue-harbor-chronicles',
+    title: 'Blue Harbor Chronicles',
+    type: 'series',
+    description:
+      'An anthology of coastal communities balancing heritage fishing fleets with emerging offshore clean-energy corridors.',
+    posterUrl: '',
+    backdropUrl: '',
+    trailerUrl: '',
+    streamUrl: '',
+    genre: 'Documentary',
+    releaseYear: 2027,
+    language: 'English',
+    duration: '4 Episodes',
+    quality: '4K UHD',
+    accessTier: 'free',
+    sectionTags: JSON.stringify(['upcoming', 'popular_series']),
+    castCrew: 'Produced by Horizon Docs Studio',
+    rating: 'Upcoming',
+    hasDistributionRights: false,
+    licenseNotes: 'Upcoming licensed premiere — Watch disabled until rights go live.',
+    isFeatured: false,
+    isVisible: true,
+    paletteKey: 'cyan',
+    viewCount: 0,
+    downloadCount: 0,
+  },
+  {
+    slug: 'velvet-static',
+    title: 'Velvet Static',
+    type: 'movie',
+    description:
+      'A late-night radio host broadcasts one final vinyl marathon across an entire city before the historic tower shuts down permanently.',
+    posterUrl: '',
+    backdropUrl: '',
+    trailerUrl: SAMPLE_TRAILER_MP4,
+    streamUrl: SAMPLE_TRAILER_MP4,
+    genre: 'Independent Drama',
+    releaseYear: 2025,
+    language: 'English',
+    duration: '1h 44m',
+    quality: '1080p HD',
+    accessTier: 'free',
+    sectionTags: JSON.stringify(['top_rated', 'recently_added']),
+    castCrew: 'Directed by Jonah Reed · Starring Maya Patel, Noah Grant',
+    rating: '8.1',
+    hasDistributionRights: true,
+    licenseNotes: 'Free indie catalog selection.',
+    isFeatured: false,
+    isVisible: true,
+    paletteKey: 'purple',
+    viewCount: 0,
+    downloadCount: 0,
+  },
+];
+
+const INITIAL_LIVE_CHANNELS = [
+  {
+    name: 'IONE MAX Premiere Cinema',
+    description: 'Scheduled flagship movie premieres, director Q&As, and opening-night broadcasts.',
+    category: 'Movie Premiere',
+    scheduleTime: 'Tonight · 8:00 PM IST',
+    status: 'LIVE',
+    streamUrl: SAMPLE_TRAILER_MP4,
+    thumbnailUrl: '/src/assets/images/hero_featured_backdrop_1797952124745.jpg',
+    viewerCount: 0,
+    hasRights: true,
+    isActive: true,
+  },
+  {
+    name: 'IONE MAX Indie Spotlight',
+    description: 'Curated licensed independent cinema and international festival selections.',
+    category: 'Licensed Channel',
+    scheduleTime: 'Tomorrow · 7:30 PM IST',
+    status: 'UPCOMING',
+    streamUrl: '',
+    thumbnailUrl: '/src/assets/images/poster_silent_frequency_1797952125874.jpg',
+    viewerCount: 0,
+    hasRights: true,
+    isActive: true,
+  },
+  {
+    name: 'Studio Archive Retrospective',
+    description: 'Special live screening of restored classic thrillers and filmmaker commentary.',
+    category: 'Live Event',
+    scheduleTime: 'Ended · Dec 2026',
+    status: 'ENDED',
+    streamUrl: '',
+    thumbnailUrl: '/src/assets/images/poster_obsidian_crown_1797952124654.jpg',
+    viewerCount: 0,
+    hasRights: true,
+    isActive: true,
+  },
+];
+
+let seedPromise: Promise<void> | null = null;
+
+export async function ensureSeeded(): Promise<void> {
+  if (!seedPromise) {
+    seedPromise = runSeed().catch((err) => {
+      seedPromise = null;
+      console.error('Database seed warning:', err);
+    });
+  }
+  await seedPromise;
+}
+
+async function runSeed(): Promise<void> {
+  for (const s of INITIAL_SETTINGS) {
+    await db
+      .insert(appSettings)
+      .values(s)
+      .onConflictDoNothing({ target: appSettings.key });
+  }
+
+  const [{ value: planCount }] = await db.select({ value: count() }).from(plans);
+  if (Number(planCount) === 0) {
+    for (const p of INITIAL_PLANS) {
+      await db.insert(plans).values(p).onConflictDoNothing({ target: plans.slug });
+    }
+  }
+
+  const [{ value: titleCount }] = await db.select({ value: count() }).from(titles);
+  if (Number(titleCount) === 0) {
+    const inserted = await db
+      .insert(titles)
+      .values(INITIAL_TITLES)
+      .onConflictDoNothing({ target: titles.slug })
+      .returning({ id: titles.id, slug: titles.slug });
+
+    const seriesIds = inserted.filter((t) =>
+      ['midnight-monsoon', 'obsidian-crown', 'silent-frequency'].includes(t.slug),
+    );
+    for (const s of seriesIds) {
+      await db.insert(episodes).values([
+        {
+          titleId: s.id,
+          seasonNumber: 1,
+          episodeNumber: 1,
+          name: 'Pilot Signal',
+          description: 'The opening chapter introduces the central mystery and key characters.',
+          duration: '48m',
+          streamUrl: SAMPLE_TRAILER_MP4,
+          accessTier: 'free',
+        },
+        {
+          titleId: s.id,
+          seasonNumber: 1,
+          episodeNumber: 2,
+          name: 'First Fracture',
+          description: 'New evidence pulls the investigation past the point of no return.',
+          duration: '51m',
+          streamUrl: SAMPLE_TRAILER_MP4,
+          accessTier: 'premium',
+        },
+        {
+          titleId: s.id,
+          seasonNumber: 1,
+          episodeNumber: 3,
+          name: 'Night Crossing',
+          description: 'An unexpected ally forces a risky shift in strategy before sunrise.',
+          duration: '46m',
+          streamUrl: SAMPLE_TRAILER_MP4,
+          accessTier: 'premium',
+        },
+      ]);
+    }
+  }
+
+  const [{ value: liveCount }] = await db.select({ value: count() }).from(liveChannels);
+  if (Number(liveCount) === 0) {
+    await db.insert(liveChannels).values(INITIAL_LIVE_CHANNELS);
+  }
+}
